@@ -63,12 +63,36 @@ case "${pos[0]} ${pos[1]}" in
 esac
 shopt -u nocasematch
 
+# Service accounts share one daily limit per 1Password account (1,000
+# requests for an individual or Families account, every token together). Once a
+# routed read gets "Too many requests", routed reads go to the desktop app, as
+# they did before this wrapper (YOLO approves its Authorize prompt), and the
+# service account is tried again after an hour. Only the reads this wrapper
+# routed fall back: a caller that set OP_SERVICE_ACCOUNT_TOKEN itself chose a
+# narrow token and keeps it. Why: 2026-12-02 10:53pm CT the limit ran out and
+# every Bots read on n8server failed until about 8am CT, while the desktop app
+# still answered.
+LIMIT_FLAG="$HOME/.cache/op-wrapper/service-limited"
+via_service() {  # token file, then the op arguments
+  local tok="$1"; shift
+  [ -n "$(find "$LIMIT_FLAG" -mmin -60 2>/dev/null)" ] && exec "$REAL" "$@"
+  local errf rc
+  errf=$(mktemp -t opwrap) || exec "$REAL" "$@"
+  OP_SERVICE_ACCOUNT_TOKEN="$(cat "$tok")" "$REAL" "$@" 2>"$errf"; rc=$?
+  if [ "$rc" -ne 0 ] && grep -q "Too many requests" "$errf"; then
+    rm -f "$errf"; mkdir -p "$(dirname "$LIMIT_FLAG")"; touch "$LIMIT_FLAG"
+    exec "$REAL" "$@"
+  fi
+  cat "$errf" >&2; rm -f "$errf"
+  exit "$rc"
+}
+
 if [ -z "$OP_WRAPPER_OFF" ] && [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ] && [ "$read_only" = 1 ]; then
   if [ "$bots" = 1 ] && [ "$clone" = 0 ] && [ -s "$TOKEN_FILE" ]; then
-    OP_SERVICE_ACCOUNT_TOKEN="$(cat "$TOKEN_FILE")" exec "$REAL" "$@"
+    via_service "$TOKEN_FILE" "$@"
   fi
   if [ "$clone" = 1 ] && [ "$bots" = 0 ] && [ -s "$CLONE_TOKEN_FILE" ]; then
-    OP_SERVICE_ACCOUNT_TOKEN="$(cat "$CLONE_TOKEN_FILE")" exec "$REAL" "$@"
+    via_service "$CLONE_TOKEN_FILE" "$@"
   fi
 fi
 exec "$REAL" "$@"
