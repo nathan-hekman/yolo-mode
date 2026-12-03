@@ -278,6 +278,35 @@ def challenged_targets(cfg: dict):
     return out
 
 
+def _port_pid(port: int) -> int | None:
+    """The browser process listening on a debug port, or None."""
+    import subprocess
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-a", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-t"],
+                             capture_output=True, text=True, timeout=3).stdout.split()
+    except Exception:
+        return None
+    return next((int(p) for p in out if p.isdigit()), None)
+
+
+def _raise_port(cfg: dict, port: int) -> tuple[int | None, bool]:
+    """Put the browser on `port` in front for the click. Returns (pid, was_hidden).
+
+    By pid, not by app name: every scraper Brave is called "Brave Browser", so
+    a raise by name can bring up the wrong one, and a hidden one stays hidden."""
+    pid = _port_pid(port)
+    if pid:
+        return pid, macinput.show_pid(pid)
+    macinput.activate_app(port_app(cfg, port))
+    return None, False
+
+
+def _settle_port(pid: int | None, was_hidden: bool) -> None:
+    """Hide the browser again if the click step was what put it on screen."""
+    if pid and was_hidden:
+        macinput.hide_pid(pid)
+
+
 def _activate_tab(port: int, target_id: str) -> None:
     try:
         urllib.request.urlopen(
@@ -335,9 +364,10 @@ def watch_loop(global_off: Path, auto_off: Path, status_cb=None) -> None:
                     log(f"turnstile: port {port} challenged: {title!r}")
                     prior = macinput.frontmost_app()
                     _activate_tab(port, tid)
-                    macinput.activate_app(port_app(cfg, port))
+                    pid, was_hidden = _raise_port(cfg, port)
                     time.sleep(0.5)
                     result = solve_visible(cfg, f"cdp:{port}")
+                    _settle_port(pid, was_hidden)
                     macinput.activate_app(prior)
                     if result != "none":
                         _record(f"port {port}", result)
@@ -367,9 +397,10 @@ def solve_once() -> str:
     for port, tid, title in challenged_targets(cfg):
         prior = macinput.frontmost_app()
         _activate_tab(port, tid)
-        macinput.activate_app(port_app(cfg, port))
+        pid, was_hidden = _raise_port(cfg, port)
         time.sleep(0.5)
         r = solve_visible(cfg, f"cdp:{port}")
+        _settle_port(pid, was_hidden)
         macinput.activate_app(prior)
         if r != "none":
             return r

@@ -181,6 +181,34 @@ def activate_pid(pid: int) -> bool:
     return False
 
 
+def show_pid(pid: int) -> bool:
+    """Unhide one process and bring it to the front. True if it WAS hidden.
+
+    The stack's Braves run hidden since 2026-12-03 (scrape_common.browser_launch),
+    and a hidden window cannot take an on-screen click. The caller hands the
+    answer to hide_pid() when the click is done."""
+    try:
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if not app:
+            return False
+        was_hidden = bool(app.isHidden())
+        if was_hidden:
+            app.unhide()
+        app.activateWithOptions_(1 << 1)
+        return was_hidden
+    except Exception:
+        return False
+
+
+def hide_pid(pid: int) -> None:
+    try:
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app:
+            app.hide()
+    except Exception:
+        pass
+
+
 # ── displays ───────────────────────────────────────────────────────────────
 def display_rects() -> list[tuple[float, float, float, float]]:
     """(x, y, w, h) in global logical points for every active display.
