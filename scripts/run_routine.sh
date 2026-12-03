@@ -82,8 +82,33 @@ mkdir -p "$state"
 runner="$state/$tid.command"
 out="$state/$tid.out"
 
+# A THIN SHIM runs right here, with no Terminal window, when this process can
+# read ~/Documents (routine-runner holds Full Disk Access since 2026-11-11).
+# Opening a Terminal window for it put a window in front of Nathan every 10
+# minutes (probe-role-fill) and, for a shim over 5 min (probe-signin-renew),
+# a second window from the retry while the first was still running.
+# Falls back to the Terminal path if the read is refused.
+run_shim_here() {
+  ls "$HOME/Documents" >/dev/null 2>&1 || return 3
+  bash "$shim" >"$out.tmp" 2>&1
+  echo "rc=$?" >>"$out.tmp"
+  if grep -q 'Operation not permitted' "$out.tmp"; then rm -f "$out.tmp"; return 3; fi
+  mv "$out.tmp" "$out"
+  if grep -q '^rc=0$' "$out"; then
+    say "fired: shim ran here, no session: $(grep -v '^rc=' "$out" | tr '\n' ' ' | cut -c1-200)"
+    return 0
+  fi
+  say "shim failed: $(tr '\n' ' ' <"$out" | cut -c1-300)"
+  return 2
+}
+
 attempt() {
   rm -f "$out"
+  if [[ -n "$shim" ]]; then
+    run_shim_here; local r=$?
+    (( r != 3 )) && return $r
+    say "shim cannot read ~/Documents here; using a Terminal window"
+  fi
   if [[ -n "$shim" ]]; then
     cat >"$runner" <<EOF
 #!/bin/bash
@@ -104,7 +129,7 @@ exit
 EOF
   fi
   chmod +x "$runner"
-  open -a Terminal "$runner" >>"$log" 2>&1 || { say "open -a Terminal failed"; return 1; }
+  open -g -a Terminal "$runner" >>"$log" 2>&1 || { say "open -a Terminal failed"; return 1; }
   for _ in $(seq 1 150); do
     [[ -f "$out" ]] && break
     sleep 2
