@@ -90,7 +90,12 @@ out="$state/$tid.out"
 # Falls back to the Terminal path if the read is refused.
 run_shim_here() {
   ls "$HOME/Documents" >/dev/null 2>&1 || return 3
-  bash "$shim" >"$out.tmp" 2>&1
+  # launchd hands this process a bare PATH (/usr/bin:/bin:...). A Terminal
+  # tab had the login shell's PATH, so shims call op, brew tools and uv by
+  # bare name. Without this, probe-signin-renew's `op read` raised
+  # FileNotFoundError and every sign-in exited 1 (2026-12-03 17:35 CT).
+  PATH="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH" \
+    bash "$shim" >"$out.tmp" 2>&1
   echo "rc=$?" >>"$out.tmp"
   if grep -q 'Operation not permitted' "$out.tmp"; then rm -f "$out.tmp"; return 3; fi
   mv "$out.tmp" "$out"
